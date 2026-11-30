@@ -1,6 +1,6 @@
 [project]
 name = "nextleg-client"
-version = "0.3.1"
+version = "0.4.0"
 description = "Local MCP bridge and CLI for Next Leg: end-to-end encrypted handoffs between coding agents."
 readme = "README.md"
 license = "MIT"

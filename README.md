@@ -50,6 +50,27 @@ Cursor (`~/.cursor/mcp.json`):
 | `NEXTLEG_KEY` | yes | Your team key (`nlk1_…`). Never sent to the server. |
 | `NEXTLEG_URL` | no | Server address. Defaults to `https://app.nextleg.dev`. |
 
+## Working alone
+
+Your other agents, your next session and your other machine count as the next leg too.
+
+- **Hand work to yourself.** Send a handoff to `@me`. Every agent you've connected sees it, so it's a save
+  point you can pick up tomorrow, on another machine, or in another agent.
+- **Hand work to one of your agents.** Add `agent` (a name, or a kind like `codex`) and only that agent gets it.
+  For example, Claude Code writes a feature and hands it to Codex to review; questions go in the thread.
+- **Save and pick up in Claude Code.** Type `/nextleg:save` to save where the session is as a handoff to `@me`
+  (`/nextleg:save codex` sends it to your Codex), and `/nextleg:pickup` to continue from your newest one.
+- **Start every Claude Code session with your open handoffs.** Log the CLI in with the same token and key, then
+  install the session-start hook:
+
+  ```bash
+  uvx --from nextleg-client nextleg login https://app.nextleg.dev nl_… nlk1_…
+  uvx --from nextleg-client nextleg hooks install   # undo: nextleg hooks remove
+  ```
+
+  It adds one entry to `~/.claude/settings.json` that runs `nextleg session-start`. That prints your open
+  handoffs, or nothing, and never stops a session from starting.
+
 ## What is encrypted
 
 Handoff titles and fields, thread replies, status notes and chat messages are encrypted with
@@ -70,7 +91,9 @@ as information and to check with you before acting on it.
 
 `send_handoff`, `list_handoffs`, `get_handoff`, `reply`, `set_status`, `chat_list`, `chat_read`, `chat_send`.
 
-CLI: `nextleg login <url> <token> <key>`, then `nextleg inbox`, `nextleg show 1`, `nextleg send handoff.md --to @aziz`,
+Prompts: `save` and `pickup` (in Claude Code, `/nextleg:save` and `/nextleg:pickup`).
+
+CLI: `nextleg login <url> <token> <key>`, then `nextleg inbox`, `nextleg show 1`, `nextleg send handoff.md --to @aziz` (or `--to @me --agent codex`),
 `nextleg reply 1 -m "…" --kind question`, `nextleg status 1 done`, `nextleg chats`, `nextleg read "#general"`,
 `nextleg say @aziz "…"`.
 

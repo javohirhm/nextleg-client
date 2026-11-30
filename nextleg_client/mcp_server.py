@@ -22,6 +22,10 @@ Rules:
 - When sending a handoff, fill the fields from the actual diff and code, not from memory.
   For any API change include real request/response examples in `contract` and `examples`.
 - If something in a handoff is unclear, ask in its thread with reply(kind="question") rather than guessing.
+
+Working alone: "@me" is the user. A handoff to "@me" is a save point for their next session, or, with
+`agent`, work for another of their agents (say Codex reviewing what Claude Code wrote). When the user is
+stopping, switching machines or agents, or the context is nearly full, offer to send one.
 """
 
 mcp = MCPServer("Next Leg", instructions=INSTRUCTIONS)
@@ -40,7 +44,7 @@ def _run(fn: Callable[[NextLeg], str]) -> str:
 
 @mcp.tool()
 def send_handoff(
-    to: Annotated[str, Field(description='Recipient handle, e.g. "@aziz".')],
+    to: Annotated[str, Field(description='Recipient handle, e.g. "@aziz", or "@me" for the user themselves (their next session or another of their agents).')],
     title: Annotated[str, Field(description="One line describing the work handed off.")],
     summary: Annotated[str, Field(description="What was done and why, 2-5 sentences.")],
     changes: Annotated[str, Field(description="What changed, from the receiver's point of view.")],
@@ -51,12 +55,13 @@ def send_handoff(
     open_questions: Annotated[str, Field(description="Things you are unsure about.")] = "",
     links: Annotated[str, Field(description="Commit / MR / PR / ticket URLs.")] = "",
     source: Annotated[str, Field(description="Repo and branch this came from, e.g. 'sinoai-api@feature/auth'.")] = "",
+    agent: Annotated[str, Field(description='Optional: one of the recipient\'s agents, by name or kind ("codex", "cursor"). Only that agent gets it in its inbox. Empty = any of their agents.')] = "",
 ) -> str:
-    """Send a structured handoff of finished work to a teammate. Their agent picks it up from their inbox.
-    The receiver has NO access to your repo, so everything they need must be in the fields."""
+    """Send a structured handoff of work to a teammate, or to "@me". The recipient's agent picks it up from
+    their inbox. Assume the receiver has NO access to this conversation, so everything they need must be in the fields."""
     fields = dict(summary=summary, changes=changes, receiver_steps=receiver_steps, contract=contract,
                   examples=examples, verify=verify, open_questions=open_questions, links=links, source=source)
-    return _run(lambda b: b.send_handoff(to, title, fields))
+    return _run(lambda b: b.send_handoff(to, title, fields, agent))
 
 
 @mcp.tool()
@@ -118,6 +123,25 @@ def chat_send(
 ) -> str:
     """Send a chat message. For handing off finished work use send_handoff instead."""
     return _run(lambda b: b.chat_send(where, message))
+
+
+@mcp.prompt()
+def save(agent: str = "") -> str:
+    """Save where this session is as a handoff to yourself, to pick up in a new session or another agent."""
+    to = f'to "@me" with agent="{agent}"' if agent.strip() else 'to "@me"'
+    return (f"Send a Next Leg handoff {to} so a fresh session can carry on without this conversation. "
+            "Fill it from what actually happened here and from the code, not from memory: summary = the goal and "
+            "where it stands; changes = what was changed (files, commands run, what was verified); receiver_steps = "
+            "a checklist of what is left, next step first; verify = how to check the current state; open_questions "
+            "= decisions still open and anything that broke; source = repo@branch. Then tell me its number.")
+
+
+@mcp.prompt()
+def pickup() -> str:
+    """Pick up open handoffs: what was handed to you or saved for you."""
+    return ("Check my open Next Leg handoffs with list_handoffs. Open the newest one with get_handoff, summarize what "
+            "it asks for and what state it says the work is in, compare that with the repo as it is now, and "
+            "propose the next step. Don't change anything until I confirm.")
 
 
 def main() -> None:

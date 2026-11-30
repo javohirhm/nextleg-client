@@ -69,7 +69,8 @@ def login(url: str, token: str, key: str):
 
 @app.command()
 def send(file: Path = typer.Argument(..., help="Markdown file, or - for stdin."),
-         to: str = typer.Option(..., "--to", help="@handle"),
+         to: str = typer.Option(..., "--to", help="@handle, or @me for yourself"),
+         agent: str = typer.Option("", "--agent", help="One of the recipient's agents, by name or kind (codex)"),
          source: str = typer.Option("", help="repo@branch")):
     """Send a handoff from a markdown file with ## Summary, ## Changes, ## Receiver steps, … sections."""
     skipped: list[str] = []
@@ -81,7 +82,7 @@ def send(file: Path = typer.Argument(..., help="Markdown file, or - for stdin.")
         typer.echo(f"Warning: left out section \"## {heading}\". Known sections: {', '.join(sorted(set(HEADINGS)))}.",
                    err=True)
     fields["source"] = source
-    _do(lambda b: b.send_handoff(to, fields.pop("title", ""), fields))
+    _do(lambda b: b.send_handoff(to, fields.pop("title", ""), fields, agent))
 
 
 @app.command()
@@ -128,6 +129,76 @@ def read(where: str, since: int = typer.Option(0, help="Only messages after this
 def say(where: str, message: str):
     """Send a chat message to #channel or @handle."""
     _do(lambda b: b.chat_send(where, message))
+
+
+@app.command("session-start", hidden=True)
+def session_start():
+    """For a coding agent's session-start hook: print open handoffs, or nothing. Never fails the session."""
+    try:
+        if text := NextLeg.from_config().session_start():
+            typer.echo(text)
+    except (NextLegError, ValueError) as e:
+        typer.echo(f"nextleg: {e}", err=True)
+
+
+# Claude Code reads a SessionStart hook's stdout into the agent's context.
+CLAUDE_SETTINGS = Path.home() / ".claude" / "settings.json"
+HOOK_COMMAND = "uvx --from nextleg-client nextleg session-start"
+hooks = typer.Typer(no_args_is_help=True, help="Show your open handoffs to Claude Code when a session starts.")
+app.add_typer(hooks, name="hooks")
+
+
+def _settings() -> dict:
+    try:
+        return json.loads(CLAUDE_SETTINGS.read_text()) if CLAUDE_SETTINGS.exists() else {}
+    except ValueError:
+        typer.echo(f"Error: {CLAUDE_SETTINGS} isn't valid JSON, so it was left alone. Fix it, then run this again.",
+                   err=True)
+        raise typer.Exit(1)
+
+
+def _ours(entry: dict) -> bool:
+    return any("nextleg session-start" in h.get("command", "") for h in entry.get("hooks", []))
+
+
+def _save_settings(settings: dict) -> None:
+    CLAUDE_SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+    tmp = CLAUDE_SETTINGS.with_suffix(".json.nextleg-tmp")
+    tmp.write_text(json.dumps(settings, indent=2) + "\n")
+    tmp.replace(CLAUDE_SETTINGS)
+
+
+@hooks.command("install")
+def hooks_install():
+    """Add a SessionStart hook to ~/.claude/settings.json. Uses the login saved by `nextleg login`."""
+    try:
+        me = NextLeg.from_config().me()
+    except (NextLegError, ValueError) as e:
+        typer.echo(f"Error: {e}", err=True)
+        raise typer.Exit(1)
+    settings = _settings()
+    entries = settings.setdefault("hooks", {}).setdefault("SessionStart", [])
+    if not any(_ours(e) for e in entries):
+        entries.append({"matcher": "startup|resume|clear",
+                        "hooks": [{"type": "command", "command": HOOK_COMMAND, "timeout": 20}]})
+        _save_settings(settings)
+    typer.echo(f"Done. New Claude Code sessions now start with @{me['handle']}'s open handoffs for {me['agent']}.\n"
+               "To save where you are before stopping, type /nextleg:save in Claude Code. "
+               "Undo with `nextleg hooks remove`.")
+
+
+@hooks.command("remove")
+def hooks_remove():
+    """Remove the hook that `nextleg hooks install` added."""
+    settings = _settings()
+    entries = settings.get("hooks", {}).get("SessionStart", [])
+    kept = [e for e in entries if not _ours(e)]
+    if len(kept) != len(entries):
+        settings["hooks"]["SessionStart"] = kept
+        if not kept:
+            del settings["hooks"]["SessionStart"]
+        _save_settings(settings)
+    typer.echo("Removed. Claude Code sessions no longer start with your Next Leg handoffs.")
 
 
 if __name__ == "__main__":
