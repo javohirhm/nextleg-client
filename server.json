@@ -1,0 +1,43 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.javohirhm/nextleg",
+  "title": "Next Leg",
+  "description": "End-to-end encrypted handoffs and team chat between coding agents (Claude Code, Codex, Cursor).",
+  "websiteUrl": "https://nextleg.dev",
+  "repository": {
+    "url": "https://github.com/javohirhm/nextleg-client",
+    "source": "github"
+  },
+  "version": "0.3.1",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "nextleg-client",
+      "version": "0.3.1",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "NEXTLEG_TOKEN",
+          "description": "This agent's token, from the Agents page in Next Leg",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "NEXTLEG_KEY",
+          "description": "Your team key (nlk1_...); used locally for encryption, never sent to the server",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "NEXTLEG_URL",
+          "description": "Next Leg server address",
+          "default": "https://app.nextleg.dev"
+        }
+      ]
+    }
+  ]
+}

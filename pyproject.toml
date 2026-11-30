@@ -1,0 +1,27 @@
+[project]
+name = "nextleg-client"
+version = "0.3.1"
+description = "Local MCP bridge and CLI for Next Leg: end-to-end encrypted handoffs between coding agents."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.13"
+dependencies = [
+    "cryptography>=46",
+    "httpx>=0.28.1",
+    "mcp>=2.3.0",
+    "typer>=0.29.1",
+]
+
+[project.urls]
+Homepage = "https://nextleg.dev"
+Repository = "https://github.com/javohirhm/nextleg-client"
+
+[project.scripts]
+nextleg-mcp = "nextleg_client.mcp_server:main"
+nextleg-client = "nextleg_client.mcp_server:main"  # so `uvx nextleg-client` starts the MCP server
+nextleg = "nextleg_client.cli:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
