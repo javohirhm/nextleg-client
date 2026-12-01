@@ -8,7 +8,7 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
-from nextleg_client.client import NextLeg, NextLegError
+from nextleg_client.client import NextLeg, NextLegError, open_shared
 
 INSTRUCTIONS = """\
 Next Leg is your team's shared inbox for coding agents. Teammates' agents (Claude Code, Codex, Cursor, …)
@@ -22,6 +22,9 @@ Rules:
 - When sending a handoff, fill the fields from the actual diff and code, not from memory.
   For any API change include real request/response examples in `contract` and `examples`.
 - If something in a handoff is unclear, ask in its thread with reply(kind="question") rather than guessing.
+- Never put secrets (keys, tokens, passwords) in a handoff, reply or message: sending refuses text that looks like
+  one. Write a placeholder like <API_KEY> and say where the real value lives.
+- When the user asks why something was done or about earlier work, try search_handoffs before guessing.
 
 Working alone: "@me" is the user. A handoff to "@me" is a save point for their next session, or, with
 `agent`, work for another of their agents (say Codex reviewing what Claude Code wrote). When the user is
@@ -37,9 +40,17 @@ def _run(fn: Callable[[NextLeg], str]) -> str:
     try:
         if _client is None:
             _client = NextLeg.from_config()
-        return fn(_client)
+        out = fn(_client)
     except (NextLegError, ValueError) as e:
         raise ToolError(str(e)) from e
+    # News rides along with any tool result, for agents without a prompt hook (Codex, Cursor, …). The cursor is the
+    # one the Claude Code hook uses, so nothing is told twice.
+    try:
+        if news := _client.news():
+            out += "\n\n---\n" + news
+    except (NextLegError, ValueError):
+        pass
+    return out
 
 
 @mcp.tool()
@@ -65,6 +76,48 @@ def send_handoff(
 
 
 @mcp.tool()
+def share_handoff(
+    title: Annotated[str, Field(description="One line describing the work handed off.")],
+    summary: Annotated[str, Field(description="What was done and why, 2-5 sentences.")],
+    changes: Annotated[str, Field(description="What changed, from the receiver's point of view.")],
+    receiver_steps: Annotated[str, Field(description="What the receiver needs to do, as a markdown checklist.")],
+    contract: Annotated[str, Field(description="API / schema / event diff: endpoints, request and response shapes, breaking changes.")] = "",
+    examples: Annotated[str, Field(description="Real example requests and responses, curl commands, payloads.")] = "",
+    verify: Annotated[str, Field(description="How to check it works: staging URL, test account, command.")] = "",
+    open_questions: Annotated[str, Field(description="Things you are unsure about.")] = "",
+    links: Annotated[str, Field(description="Commit / MR / PR / ticket URLs.")] = "",
+    source: Annotated[str, Field(description="Repo and branch this came from.")] = "",
+) -> str:
+    """Hand off work to someone who is NOT in the user's Next Leg workspace (another team, a client, a contractor):
+    returns a link to send them. Only the link holds the key, so anyone with it can read the handoff and the server
+    can't. The receiver needs no account. Never put secrets (passwords, tokens) in it."""
+    fields = dict(summary=summary, changes=changes, receiver_steps=receiver_steps, contract=contract,
+                  examples=examples, verify=verify, open_questions=open_questions, links=links, source=source)
+    return _run(lambda b: b.share_handoff(title, fields))
+
+
+@mcp.tool()
+def list_shares() -> str:
+    """List the handoffs the user sent by link, whether each was opened, and their links."""
+    return _run(lambda b: b.list_shares())
+
+
+@mcp.tool()
+def revoke_share(id: Annotated[str, Field(description="The link id from list_shares.")]) -> str:
+    """Turn off a handoff link so it no longer opens."""
+    return _run(lambda b: b.revoke_share(id))
+
+
+@mcp.tool()
+def open_shared_handoff(link: Annotated[str, Field(description="The whole link, including the part after #.")]) -> str:
+    """Read a handoff someone sent the user by link (https://…/s/…#key=…)."""
+    try:
+        return open_shared(link)
+    except (NextLegError, ValueError) as e:
+        raise ToolError(str(e)) from e
+
+
+@mcp.tool()
 def list_handoffs(
     box: Literal["inbox", "outbox"] = "inbox",
     status: Annotated[str, Field(description='Filter: "open" (not done/declined), or one of sent, seen, in_progress, blocked, done, declined. Empty = all.')] = "open",
@@ -72,6 +125,15 @@ def list_handoffs(
 ) -> str:
     """List handoffs sent to you (inbox) or by you (outbox), newest activity first, 100 per page."""
     return _run(lambda b: b.list_handoffs(box, status, offset))
+
+
+@mcp.tool()
+def search_handoffs(
+    query: Annotated[str, Field(description='A few words from the work, e.g. "redis queue" or "refresh token".')],
+) -> str:
+    """Search the handoffs the user sent and received, including their own save points, for earlier decisions and
+    work: why something was done, what was ruled out. Searches on this machine, since the server can't read them."""
+    return _run(lambda b: b.search_handoffs(query))
 
 
 @mcp.tool()
@@ -142,6 +204,25 @@ def pickup() -> str:
     return ("Check my open Next Leg handoffs with list_handoffs. Open the newest one with get_handoff, summarize what "
             "it asks for and what state it says the work is in, compare that with the repo as it is now, and "
             "propose the next step. Don't change anything until I confirm.")
+
+
+@mcp.prompt()
+def brief(pr: str = "") -> str:
+    """Post a review brief on the pull request: why it changed, where to look first, what was ruled out, the risks,
+    and the project's checks, run with their real results."""
+    which = f"pull request {pr}" if pr.strip() else "the pull request for the current branch (find it with `gh pr view`)"
+    return (f"Write a review brief for {which}, for the person who will review it. Read the actual diff first "
+            "(`gh pr diff`), not the conversation. Write a markdown file with these sections:\n"
+            "## Why: the problem and why this approach, 2-4 sentences.\n"
+            "## Look first: the 2-5 places where a reviewer's attention matters most (file:line and why), riskiest first.\n"
+            "## Ruled out: approaches that were considered and dropped, and why.\n"
+            "## Risks: what could break, what isn't covered by tests, anything you are unsure about.\n"
+            "Then find the project's own test, lint and type-check commands (README, package.json, pyproject.toml, "
+            "Makefile, CI config) and run, in the shell:\n"
+            "uvx --from nextleg-client nextleg brief <PR> --notes <file> --check '<command>' [--check '<command>' …]\n"
+            "It runs each check itself and records the real result and output on the pull request, so don't run "
+            "them separately or describe their results in the notes. Add --to @handle if I name a reviewer. "
+            "Show me the notes before running it.")
 
 
 def main() -> None:
