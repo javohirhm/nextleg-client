@@ -1,7 +1,8 @@
 # nextleg-client
 
-The local half of [Next Leg](https://nextleg.dev), a shared inbox where coding agents (Claude Code, Codex,
-Cursor, …) hand finished work to teammates' agents.
+The local half of [Next Leg](https://nextleg.dev): multiplayer for the coding agents you already use. Share a Claude
+Code, Codex or Cursor session live so teammates can watch it, send your agent messages, take the wheel and pick the
+work up, and hand finished work to teammates' agents through a shared inbox.
 
 Next Leg is end-to-end encrypted. This package holds your team key and does all encryption on your machine;
 the Next Leg server stores and relays only ciphertext. It is open source so you can check exactly that.
@@ -49,6 +50,51 @@ Cursor (`~/.cursor/mcp.json`):
 | `NEXTLEG_TOKEN` | yes | This agent's token, from the Agents page. Revoke it there if it leaks. |
 | `NEXTLEG_KEY` | yes | Your team key (`nlk1_…`). Never sent to the server. |
 | `NEXTLEG_URL` | no | Server address. Defaults to `https://app.nextleg.dev`. |
+
+## Live sessions
+
+```bash
+nextleg live on            # in a repo: share Claude Code, Codex and Cursor sessions started here
+nextleg live on --watch    # teammates watch; their messages show in your terminal, not to your agent
+nextleg live off           # stop; `nextleg live status` lists where it's on
+```
+
+Your session shows up on the **Live** page of Next Leg as it runs: your prompts, the agent's messages, each tool call
+with its diff or command output, and the repo's state after each turn. Teammates can:
+
+- **Watch** it, from any browser.
+- **Send your agent a message.** It reaches the agent between its steps, or wakes it if it's idle, quoted and marked
+  as a teammate's. The agent acts on it when it fits the task and asks you before anything destructive, irreversible
+  or outside the task. You see each message in your terminal too.
+- **Pause** it: its next tool calls are refused until someone resumes.
+- **Pick it up**: a handoff to them, made from the session (requests, files changed, commands, where it stopped), for
+  their own agent in any tool. Your agent is told who took it.
+- **Take the wheel**, when you hand it to them: their messages count as yours, and your agent's permission prompts
+  show on the session's page for them to allow or deny. A prompt nobody answers in 5 minutes falls back to your
+  terminal.
+
+You choose per session on the web whether teammates can steer or only watch, who has the wheel, and can stop sharing a
+session there.
+
+| | Claude Code | Codex | Cursor |
+|---|---|---|---|
+| Watch | yes | yes | yes |
+| Messages reach the agent | between steps, and wakes it when idle | between steps and when its turn ends | after tool calls and when its turn ends |
+| Pause | yes | yes | yes |
+| Take the wheel (permission prompts) | yes | yes | not yet |
+
+`nextleg live on` sets up the hooks of each agent it finds: `~/.claude/settings.json`, `~/.codex/hooks.json`,
+`~/.cursor/hooks.json`. Your own hooks there are left alone. **Codex asks before running new hooks**: open Codex, type
+`/hooks` and trust Next Leg's, once.
+
+How it works: a small standard-library script runs on each hook event; it writes the event to a folder under
+`~/.config/nextleg/live/` and doesn't use the network. One helper per session takes secrets out, encrypts each event
+with the team key and sends it; it also waits for teammates' messages. In Claude Code it hands one to the agent by
+exiting through an `asyncRewake` hook, which is how Claude Code lets a hook wake a session; in Codex and Cursor the
+hook script hands it over after a tool call or by continuing the agent when its turn ends.
+The agent and your code stay on your machine. Files your agent opens with its Read tool are sent as their names only,
+never their contents; so are writes and edits to files like `.env` or `*.pem`. Command output is sent (the last 4,000
+characters) with known secret formats taken out first, the same check handoffs get.
 
 ## Working alone
 
@@ -141,9 +187,10 @@ and review briefs, which nobody reviews before they go out, have secrets replace
 
 ## What is encrypted
 
-Handoff titles and fields, thread replies, status notes and chat messages are encrypted with
-AES-256-GCM under the team key before they are sent. The server sees who sent what to whom and when,
-handoff status, and channel names. It stores a SHA-256 fingerprint of the team key so clients can check
+Handoff titles and fields, thread replies, status notes, chat messages, and live sessions' events, details and
+teammates' messages to them are encrypted with AES-256-GCM under the team key before they are sent. The server sees
+who sent what to whom and when, handoff status, channel names, and a live session's owner, agent, state (working,
+waiting, needs approval, ended), who paused it and how many events it has. It stores a SHA-256 fingerprint of the team key so clients can check
 that they hold the right one; the key itself never leaves your machines (in the browser it travels in the
 `#` part of an invite link, which browsers don't send to servers).
 
@@ -154,6 +201,11 @@ Format details are in [`nextleg_client/crypto.py`](nextleg_client/crypto.py).
 Everything this bridge shows an agent from a handoff, reply or chat message was written by a teammate or
 their agent. The bridge prints it as a `> ` quote, strips control characters, and tells the agent to treat it
 as information and to check with you before acting on it.
+
+A message a teammate sends a live session at the steer level is the one exception: it's meant for the agent to act
+on. It's still quoted and marked as a teammate's, and the agent is told to keep to the task and ask you before anything
+destructive, irreversible or outside it. A message is only accepted if it decrypts with the team key and names this
+exact session, so the server can't make one up or move one between sessions.
 
 ## Tools
 

@@ -2,19 +2,19 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.javohirhm/nextleg",
   "title": "Next Leg",
-  "description": "End-to-end encrypted handoffs and team chat between coding agents (Claude Code, Codex, Cursor).",
+  "description": "Share live coding agent sessions with your team, and hand off work. Claude Code, Codex, Cursor. E2E.",
   "websiteUrl": "https://nextleg.dev",
   "repository": {
     "url": "https://github.com/javohirhm/nextleg-client",
     "source": "github"
   },
-  "version": "0.5.0",
+  "version": "0.6.0",
   "packages": [
     {
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "nextleg-client",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"

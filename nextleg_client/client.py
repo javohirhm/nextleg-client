@@ -33,7 +33,9 @@ HANDOFF_FIELDS = [
 
 
 class NextLegError(Exception):
-    pass
+    def __init__(self, message: str = "", status: int | None = None):
+        super().__init__(message)
+        self.status = status  # the server's HTTP status, when it answered with an error
 
 
 def load_config() -> tuple[str, str, str]:
@@ -169,7 +171,7 @@ class NextLeg:
                 msg = r.json().get("error") or r.json().get("detail")
             except ValueError:
                 msg = r.text
-            raise NextLegError(f"Next Leg: {_line(msg, 300)}")
+            raise NextLegError(f"Next Leg: {_line(msg, 300)}", r.status_code)
         return r.json()
 
     def me(self) -> dict:
@@ -193,6 +195,26 @@ class NextLeg:
             return crypto.decrypt(self.key, self.me()["workspace_id"], purpose, token)
         except ValueError as e:
             return f"[{e}]"
+
+    # ---------- live sessions (nextleg_client/live.py drives these) ----------
+
+    def live_start(self, ext_id: str, meta: dict, level: str) -> dict:
+        return self._call("POST", "/api/live", json={"ext_id": ext_id, "meta": self._enc("live", json.dumps(meta)),
+                                                     "level": level})
+
+    def live_sync(self, session_id: int, events: list[dict], state: str = "", meta: dict | None = None,
+                  ack: int = 0) -> dict:
+        return self._call("POST", f"/api/live/{session_id}/sync", json={
+            "events": [self._enc("live", json.dumps(e, separators=(",", ":"))) for e in events], "state": state,
+            "meta": self._enc("live", json.dumps(meta)) if meta else "", "ack": ack})
+
+    def live_inputs(self, session_id: int, after: int, wait: int = 25) -> dict:
+        return self._call("GET", f"/api/live/{session_id}/inputs", params={"after": after, "wait": wait})
+
+    def live_input_text(self, body: str) -> dict:
+        """A teammate's input, decrypted: {"s": session id, "by": handle, "text": …}. Raises ValueError if it
+        can't be read with this key."""
+        return json.loads(crypto.decrypt(self.key, self.me()["workspace_id"], "live-input", body))
 
     def _handoff(self, content: str) -> dict:
         try:

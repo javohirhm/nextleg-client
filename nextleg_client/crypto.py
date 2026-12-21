@@ -17,7 +17,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 KEY_PREFIX = "nlk1_"
 CT_PREFIX = "e1."
 # "share" is a handoff sent by link, under that link's own key; "share-key" is that key kept under the team key.
-PURPOSES = ("handoff", "reply", "chat", "share", "share-key")
+# "live" is a live session's events and details; "live-input" is what a teammate sends one.
+PURPOSES = ("handoff", "reply", "chat", "share", "share-key", "live", "live-input")
 
 
 class BadKey(ValueError):

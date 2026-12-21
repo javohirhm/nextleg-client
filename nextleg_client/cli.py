@@ -562,5 +562,194 @@ def hooks_remove():
     typer.echo("Removed. Claude Code no longer shows Next Leg handoffs or news on its own.")
 
 
+# ---------- live sessions ----------
+
+live_app = typer.Typer(no_args_is_help=True, help="Share Claude Code sessions live with your team: they watch, send your "
+                                                  "agent messages, pause it, or pick the work up.")
+app.add_typer(live_app, name="live")
+LIVE_MARK = "livehook.py"  # how the live hooks are recognised in ~/.claude/settings.json
+
+
+def _python() -> str:
+    """A Python for the fast hook, which runs on every tool call: the one on PATH if it's 3.9 or newer, else this one."""
+    import shutil
+    found = shutil.which("python3")
+    if found:
+        try:
+            r = subprocess.run([found, "-c", "import sys; print(sys.version_info >= (3, 9))"], capture_output=True,
+                               text=True, timeout=10)
+            if r.stdout.strip() == "True":
+                return found
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return sys.executable
+
+
+CODEX_HOOKS = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "hooks.json"
+CURSOR_HOOKS = Path.home() / ".cursor" / "hooks.json"
+
+
+def live_hooks(python: str, script: str, vendor: str = "claude") -> dict:
+    """The live hooks for one agent, in its hooks file's format: the fast one on every event, and the one that keeps a
+    helper running."""
+    import shlex
+    cmd = lambda what: f"{shlex.quote(python)} {shlex.quote(script)} {what} {vendor}"
+    if vendor == "cursor":
+        fast, wake = {"command": cmd("event"), "timeout": 5}, {"command": cmd("wait"), "timeout": 5}
+        return {"sessionStart": [fast, wake], "beforeSubmitPrompt": [fast, wake], "preToolUse": [fast],
+                "postToolUse": [fast, wake], "afterAgentResponse": [fast], "stop": [fast, wake],
+                "sessionEnd": [fast], "preCompact": [fast]}
+    fast = {"type": "command", "command": cmd("event"), "timeout": 5}
+    ask = fast | {"timeout": 330}  # drive: waits up to 5 minutes for the teammate with the wheel
+    if vendor == "codex":  # the helper runs in the background on its own, so a plain hook starts it
+        wake = {"type": "command", "command": cmd("wait"), "timeout": 5}
+        return {"SessionStart": [{"hooks": [fast, wake]}], "UserPromptSubmit": [{"hooks": [fast, wake]}],
+                "PreToolUse": [{"hooks": [fast, wake]}], "PostToolUse": [{"hooks": [fast, wake]}],
+                "PermissionRequest": [{"hooks": [ask, wake]}], "Stop": [{"hooks": [fast, wake]}],
+                "PreCompact": [{"hooks": [fast]}], "SessionEnd": [{"hooks": [fast]}]}
+    wake = {"type": "command", "command": cmd("wait"), "asyncRewake": True, "timeout": 1800}
+    tools = {"matcher": "*"}
+    return {"SessionStart": [{"hooks": [fast, wake]}], "UserPromptSubmit": [{"hooks": [fast, wake]}],
+            "PreToolUse": [tools | {"hooks": [fast, wake]}], "PostToolUse": [tools | {"hooks": [fast, wake]}],
+            "PermissionRequest": [tools | {"hooks": [ask, wake]}], "Stop": [{"hooks": [fast, wake]}],
+            "Notification": [{"hooks": [fast]}], "PreCompact": [{"hooks": [fast]}], "SessionEnd": [{"hooks": [fast]}]}
+
+
+def _live_settings() -> dict:
+    from nextleg_client import livehook
+    return livehook.settings()
+
+
+def _save_live_settings(conf: dict) -> None:
+    from nextleg_client import livehook
+    livehook.LIVE_DIR.mkdir(parents=True, exist_ok=True)
+    livehook._write(livehook.SETTINGS, json.dumps(conf, indent=2) + "\n")
+
+
+def _ours_live(entry: dict) -> bool:
+    return any(LIVE_MARK in h.get("command", "") for h in [entry, *entry.get("hooks", [])])
+
+
+def _read_json(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text()) if path.exists() else {}
+    except ValueError:
+        typer.echo(f"Error: {path} isn't valid JSON, so it was left alone. Fix it, then run this again.", err=True)
+        raise typer.Exit(1)
+
+
+def _merge_hooks(current: dict, ours: dict | None) -> dict:
+    """The hooks map with Next Leg's live entries taken out, and `ours` added when given. Others' hooks stay."""
+    merged = {event: [e for e in entries if not _ours_live(e)] for event, entries in current.items()}
+    for event, entries in (ours or {}).items():
+        merged.setdefault(event, []).extend(entries)
+    return {k: v for k, v in merged.items() if v}
+
+
+def _set_live_hooks(on: bool) -> list[str]:
+    """Install (or remove) the live hooks for each agent on this machine. Returns the agents' names."""
+    from nextleg_client import livehook
+    script, python, done = livehook.LIVE_DIR / "livehook.py", _python(), []
+    if on:
+        livehook._write(script, Path(livehook.__file__).read_text())
+    settings = _settings()
+    settings["hooks"] = _merge_hooks(settings.get("hooks", {}), live_hooks(python, str(script)) if on else None)
+    _save_settings(settings)
+    done.append("Claude Code")
+    for vendor, path, label in (("codex", CODEX_HOOKS, "Codex"), ("cursor", CURSOR_HOOKS, "Cursor")):
+        if not path.parent.is_dir():
+            continue  # not installed here
+        conf = _read_json(path)
+        if not on and not conf:
+            continue
+        conf["hooks"] = _merge_hooks(conf.get("hooks", {}), live_hooks(python, str(script), vendor) if on else None)
+        if vendor == "cursor":
+            conf.setdefault("version", 1)
+        tmp = path.with_suffix(".json.nextleg-tmp")
+        tmp.write_text(json.dumps(conf, indent=2) + "\n")
+        tmp.replace(path)
+        done.append(label)
+    return done
+
+
+def _folder(path: str) -> str:
+    """The repo's top folder when the path is inside one, else the folder itself."""
+    p = os.path.realpath(path)
+    r = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=p, capture_output=True, text=True)
+    return os.path.realpath(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else p
+
+
+@live_app.command("on")
+def live_on(path: str = typer.Argument(".", help="A folder: the repo it's in is shared. Default: here."),
+            watch: bool = typer.Option(False, "--watch", help="Teammates watch only: their messages show in your "
+                                                                "terminal and don't reach your agent."),
+            everywhere: bool = typer.Option(False, "--everywhere", help="Share sessions in every folder.")):
+    """Share your coding agent sessions in this repo live with your team (Claude Code, Codex, Cursor)."""
+    try:
+        me = NextLeg.from_config().me()
+    except (NextLegError, ValueError) as e:
+        typer.echo(f"Error: {e}", err=True)
+        raise typer.Exit(1)
+    level = "watch" if watch else "steer"
+    conf = _live_settings()
+    if env := os.environ.get("NEXTLEG_LIVE_HELPER"):  # for a development checkout: how to start the helper
+        conf["helper"] = env.split()
+    where = "every folder" if everywhere else _folder(path)
+    if everywhere:
+        conf["everywhere"] = level
+    else:
+        conf.setdefault("repos", {})[where] = level
+    _save_live_settings(conf)
+    agents = _set_live_hooks(True)
+    what = ("Teammates can watch it, send your agent messages it acts on, pause it, and pick the work up."
+            if level == "steer" else "Teammates can watch it. Their messages show in your terminal; your agent doesn't get them.")
+    typer.echo(f"Live sharing is on for {where}. Claude Code sessions started there from now on are shared with "
+               f"@{me['handle']}'s workspace. {what}\n"
+               "Everything is encrypted with the team key, and secrets are taken out before anything leaves this "
+               "machine. Files your agent reads are sent by name only, never their contents.\n"
+               f"Set up for: {', '.join(agents)}. Already-open sessions: restart them to share. Stop with "
+               "`nextleg live off`."
+               + ("\nCodex asks before it runs new hooks: open Codex, type /hooks and trust Next Leg's, once."
+                  if "Codex" in agents else ""))
+
+
+@live_app.command("off")
+def live_off(path: str = typer.Argument(".", help="A folder turned on with `nextleg live on`. Default: here."),
+             everywhere: bool = typer.Option(False, "--everywhere", help="Turn off sharing everywhere.")):
+    """Stop sharing sessions in this repo. Sessions already shared stop sending at their next step."""
+    conf = _live_settings()
+    if everywhere:
+        conf["everywhere"], conf["repos"] = None, {}
+        where = "every folder"
+    else:
+        where = _folder(path)
+        if where not in (conf.get("repos") or {}):
+            typer.echo(f"Live sharing wasn't on for {where}." + (" It's on everywhere: use --everywhere."
+                                                                  if conf.get("everywhere") else ""))
+            return
+        del conf["repos"][where]
+    _save_live_settings(conf)
+    if not conf.get("repos") and not conf.get("everywhere"):
+        _set_live_hooks(False)
+    typer.echo(f"Live sharing is off for {where}.")
+
+
+@live_app.command("status")
+def live_status():
+    """Where live sharing is on."""
+    conf = _live_settings()
+    lines = [f"- {folder} ({level})" for folder, level in (conf.get("repos") or {}).items()]
+    if conf.get("everywhere"):
+        lines.insert(0, f"- every folder ({conf['everywhere']})")
+    typer.echo("Live sharing is on for:\n" + "\n".join(lines) if lines else "Live sharing is off everywhere.")
+
+
+@app.command("live-helper", hidden=True)
+def live_helper(session_dir: str):
+    """Started by the live hook for one session: sends its events and delivers teammates' messages."""
+    from nextleg_client import live
+    raise typer.Exit(live.main(session_dir))
+
+
 if __name__ == "__main__":
     app()
