@@ -77,6 +77,11 @@ with its diff or command output, and the repo's state after each turn. Teammates
 You choose per session on the web whether teammates can steer or only watch, who has the wheel, and can stop sharing a
 session there.
 
+**Talk to a teammate's agent from your session.** Ask your own agent ("ask @aziz's agent if the refresh endpoint is
+on staging"): it uses the `live_sessions`, `ask_session` and `read_session` MCP tools, sends the question into
+@aziz's live session, and tells you what that agent answered. From a terminal: `nextleg live ls`, `nextleg live ask @aziz
+"…"`, `nextleg live read @aziz`.
+
 **Two agents, the same files.** When your agent changes a file that a teammate's live session in the same repo has
 changed too, your agent is told (once per file) and so are you, with a link to their session. The Live page shows it
 on both sessions. Which files is compared on your machine and in teammates' browsers; the server can't read them.

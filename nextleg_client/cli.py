@@ -801,6 +801,27 @@ def live_status():
     typer.echo("Live sharing is on for:\n" + "\n".join(lines) if lines else "Live sharing is off everywhere.")
 
 
+@live_app.command("ls")
+def live_ls():
+    """Your team's live sessions: whose, which agent, where, what it's doing."""
+    _do(lambda b: b.live_sessions())
+
+
+@live_app.command("ask")
+def live_ask(to: str = typer.Argument(..., help='"@aziz" for that teammate\'s live session, or a session number'),
+             message: str = typer.Argument(..., help="What to ask or tell their agent"),
+             wait: int = typer.Option(60, help="Seconds to wait for its reply; 0 sends and returns")):
+    """Ask or tell a teammate's live agent something, and print its reply."""
+    _do(lambda b: b.ask_session(to, message, wait))
+
+
+@live_app.command("read")
+def live_read(to: str = typer.Argument(..., help='"@aziz", or a session number'),
+              last: int = typer.Option(40, help="How many of the latest lines")):
+    """What a session's agent has been doing, in plain words."""
+    _do(lambda b: b.read_session(to, last))
+
+
 @app.command("live-helper", hidden=True)
 def live_helper(session_dir: str):
     """Started by the live hook for one session: sends its events and delivers teammates' messages."""
