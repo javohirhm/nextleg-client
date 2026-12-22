@@ -587,6 +587,26 @@ def _python() -> str:
 
 CODEX_HOOKS = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "hooks.json"
 CURSOR_HOOKS = Path.home() / ".cursor" / "hooks.json"
+ANTIGRAVITY_HOOKS = Path.home() / ".gemini" / "config" / "hooks.json"  # its app, IDE and CLI all read this one
+ANTIGRAVITY_HOOK = "nextleg-live"  # Antigravity's hooks file names each hook
+COPILOT_HOOKS = Path(os.environ.get("COPILOT_HOME") or Path.home() / ".copilot") / "hooks" / "nextleg-live.json"
+# OpenCode loads plugins from here (1.x reads plugin/ and plugins/; 2.x reads plugins/)
+OPENCODE_PLUGIN = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "opencode" / "plugins" / "nextleg-live.js"
+
+
+def opencode_plugin(python: str, script: str, env: dict | None = None) -> str:
+    """The OpenCode plugin, filled in: which Python runs the hook script, and where sessions' folders are."""
+    from nextleg_client import livehook
+    js = (Path(__file__).parent / "opencode_plugin.js").read_text()
+    for name, value in (("__PYTHON__", python), ("__SCRIPT__", script), ("__LIVE_DIR__", str(livehook.LIVE_DIR)),
+                        ("__ENV__", env or {})):
+        js = js.replace(name, json.dumps(value), 1)
+    return js
+
+
+def _has_antigravity() -> bool:
+    home = ANTIGRAVITY_HOOKS.parent.parent
+    return any((home / name).is_dir() for name in ("antigravity", "antigravity-cli", "antigravity-ide"))
 
 
 def live_hooks(python: str, script: str, vendor: str = "claude") -> dict:
@@ -594,6 +614,17 @@ def live_hooks(python: str, script: str, vendor: str = "claude") -> dict:
     helper running."""
     import shlex
     cmd = lambda what: f"{shlex.quote(python)} {shlex.quote(script)} {what} {vendor}"
+    if vendor == "copilot":  # its Claude-style events (PascalCase), in a file of their own
+        fast, wake = {"type": "command", "bash": cmd("event"), "timeoutSec": 5}, {"type": "command", "bash": cmd("wait"), "timeoutSec": 5}
+        ask = fast | {"timeoutSec": 330}  # drive: waits up to 5 minutes for the teammate with the wheel
+        return {"SessionStart": [fast, wake], "UserPromptSubmit": [fast, wake], "PreToolUse": [fast, wake],
+                "PostToolUse": [fast, wake], "PostToolUseFailure": [fast], "PermissionRequest": [ask, wake],
+                "Stop": [fast, wake], "SessionEnd": [fast]}
+    if vendor == "antigravity":  # tool events take a matcher; the others list their commands directly
+        fast, wake = {"type": "command", "command": cmd("event"), "timeout": 5}, {"type": "command", "command": cmd("wait"), "timeout": 5}
+        return {"SessionStart": [fast, wake], "PreInvocation": [fast, wake],
+                "PreToolUse": [{"matcher": ".*", "hooks": [fast, wake]}],
+                "PostToolUse": [{"matcher": ".*", "hooks": [fast, wake]}], "Stop": [fast, wake]}
     if vendor == "cursor":
         fast, wake = {"command": cmd("event"), "timeout": 5}, {"command": cmd("wait"), "timeout": 5}
         return {"sessionStart": [fast, wake], "beforeSubmitPrompt": [fast, wake], "preToolUse": [fast],
@@ -669,6 +700,31 @@ def _set_live_hooks(on: bool) -> list[str]:
         tmp.write_text(json.dumps(conf, indent=2) + "\n")
         tmp.replace(path)
         done.append(label)
+    if _has_antigravity():
+        conf = _read_json(ANTIGRAVITY_HOOKS)
+        if on or ANTIGRAVITY_HOOK in conf:
+            conf.pop(ANTIGRAVITY_HOOK, None)
+            if on:
+                conf[ANTIGRAVITY_HOOK] = live_hooks(python, str(script), "antigravity")
+            ANTIGRAVITY_HOOKS.parent.mkdir(parents=True, exist_ok=True)
+            tmp = ANTIGRAVITY_HOOKS.with_suffix(".json.nextleg-tmp")
+            tmp.write_text(json.dumps(conf, indent=2) + "\n")
+            tmp.replace(ANTIGRAVITY_HOOKS)
+            done.append("Antigravity")
+    if COPILOT_HOOKS.parent.parent.is_dir():  # Copilot CLI is here: its hooks file is all ours
+        if on:
+            livehook._write(COPILOT_HOOKS, json.dumps({"version": 1, "hooks": live_hooks(python, str(script), "copilot")},
+                                                     indent=2) + "\n")
+            done.append("Copilot")
+        else:
+            COPILOT_HOOKS.unlink(missing_ok=True)
+    if OPENCODE_PLUGIN.parent.parent.is_dir():
+        if on:
+            OPENCODE_PLUGIN.parent.mkdir(exist_ok=True)
+            livehook._write(OPENCODE_PLUGIN, opencode_plugin(python, str(script)))
+            done.append("OpenCode")
+        else:
+            OPENCODE_PLUGIN.unlink(missing_ok=True)
     return done
 
 
@@ -684,7 +740,8 @@ def live_on(path: str = typer.Argument(".", help="A folder: the repo it's in is 
             watch: bool = typer.Option(False, "--watch", help="Teammates watch only: their messages show in your "
                                                                 "terminal and don't reach your agent."),
             everywhere: bool = typer.Option(False, "--everywhere", help="Share sessions in every folder.")):
-    """Share your coding agent sessions in this repo live with your team (Claude Code, Codex, Cursor)."""
+    """Share your coding agent sessions in this repo live with your team (Claude Code, Codex, Cursor, Antigravity,
+    OpenCode, Copilot)."""
     try:
         me = NextLeg.from_config().me()
     except (NextLegError, ValueError) as e:
@@ -703,7 +760,7 @@ def live_on(path: str = typer.Argument(".", help="A folder: the repo it's in is 
     agents = _set_live_hooks(True)
     what = ("Teammates can watch it, send your agent messages it acts on, pause it, and pick the work up."
             if level == "steer" else "Teammates can watch it. Their messages show in your terminal; your agent doesn't get them.")
-    typer.echo(f"Live sharing is on for {where}. Claude Code sessions started there from now on are shared with "
+    typer.echo(f"Live sharing is on for {where}. Agent sessions started there from now on are shared with "
                f"@{me['handle']}'s workspace. {what}\n"
                "Everything is encrypted with the team key, and secrets are taken out before anything leaves this "
                "machine. Files your agent reads are sent by name only, never their contents.\n"

@@ -54,7 +54,7 @@ Cursor (`~/.cursor/mcp.json`):
 ## Live sessions
 
 ```bash
-nextleg live on            # in a repo: share Claude Code, Codex and Cursor sessions started here
+nextleg live on            # in a repo: share agent sessions started here (Claude Code, Codex, Cursor, Antigravity, OpenCode, Copilot CLI)
 nextleg live on --watch    # teammates watch; their messages show in your terminal, not to your agent
 nextleg live off           # stop; `nextleg live status` lists where it's on
 ```
@@ -76,15 +76,29 @@ with its diff or command output, and the repo's state after each turn. Teammates
 You choose per session on the web whether teammates can steer or only watch, who has the wheel, and can stop sharing a
 session there.
 
-| | Claude Code | Codex | Cursor |
-|---|---|---|---|
-| Watch | yes | yes | yes |
-| Messages reach the agent | between steps, and wakes it when idle | between steps and when its turn ends | after tool calls and when its turn ends |
-| Pause | yes | yes | yes |
-| Take the wheel (permission prompts) | yes | yes | not yet |
+**Two agents, the same files.** When your agent changes a file that a teammate's live session in the same repo has
+changed too, your agent is told (once per file) and so are you, with a link to their session. The Live page shows it
+on both sessions. Which files is compared on your machine and in teammates' browsers; the server can't read them.
+
+**Search.** The Live page searches every session from the last 30 days: requests, the agents' messages, commands,
+changed files and teammates' messages. It decrypts and searches in your browser.
+
+| | Claude Code | Codex | Cursor | Antigravity | OpenCode | Copilot CLI |
+|---|---|---|---|---|---|---|
+| Watch | yes | yes | yes | yes | yes | yes |
+| Messages reach the agent | between steps, and wakes it when idle | between steps, when its turn ends, and wakes it when idle | after tool calls and when its turn ends | before its next model call, when its turn ends, and wakes it when idle | after tool calls, and wakes it when idle | after tool calls and when its turn ends |
+| Pause | yes | yes | yes | yes | yes | yes |
+| Take the wheel (permission prompts) | yes | yes | not yet | not yet | yes | yes |
+
+To wake an idle session, Next Leg uses `codex queue` for Codex (a closed session keeps the message until it's opened
+again) and Antigravity's own `agentapi` for Antigravity, with the address and token of the Antigravity app running on
+your machine (read from `~/.gemini/antigravity/daemon/`, passed to `agentapi` only, never sent anywhere). The message
+reaches Antigravity's agent as a system message, not as yours.
 
 `nextleg live on` sets up the hooks of each agent it finds: `~/.claude/settings.json`, `~/.codex/hooks.json`,
-`~/.cursor/hooks.json`. Your own hooks there are left alone. **Codex asks before running new hooks**: open Codex, type
+`~/.cursor/hooks.json`, `~/.gemini/config/hooks.json` (Antigravity's app, IDE and CLI), a plugin in
+`~/.config/opencode/plugins/` (OpenCode 1.x) and `~/.copilot/hooks/nextleg-live.json`. Your own hooks there are left
+alone. **Codex asks before running new hooks**: open Codex, type
 `/hooks` and trust Next Leg's, once.
 
 How it works: a small standard-library script runs on each hook event; it writes the event to a folder under

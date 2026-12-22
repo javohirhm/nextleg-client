@@ -211,6 +211,18 @@ class NextLeg:
     def live_inputs(self, session_id: int, after: int, wait: int = 25) -> dict:
         return self._call("GET", f"/api/live/{session_id}/inputs", params={"after": after, "wait": wait})
 
+    def live_list(self) -> list[dict]:
+        """The workspace's sessions live now, details encrypted (decrypt them with live_meta)."""
+        return self._call("GET", "/api/live")
+
+    def live_meta(self, token: str) -> dict:
+        """A session's details, decrypted; {} when this key can't read them."""
+        try:
+            meta = json.loads(crypto.decrypt(self.key, self.me()["workspace_id"], "live", token))
+        except ValueError:
+            return {}
+        return meta if isinstance(meta, dict) else {}
+
     def live_input_text(self, body: str) -> dict:
         """A teammate's input, decrypted: {"s": session id, "by": handle, "text": …}. Raises ValueError if it
         can't be read with this key."""
