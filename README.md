@@ -55,7 +55,7 @@ Cursor (`~/.cursor/mcp.json`):
 
 ```bash
 nextleg live on            # in a repo: share agent sessions started here (Claude Code, Codex, Cursor, Antigravity, OpenCode, Copilot CLI)
-nextleg live on --watch    # teammates watch; their messages show in your terminal, not to your agent
+nextleg live on --watch    # teammates watch; their messages come to you, not to your agent
 nextleg live off           # stop; `nextleg live status` lists where it's on
 ```
 
@@ -65,7 +65,8 @@ with its diff or command output, and the repo's state after each turn. Teammates
 - **Watch** it, from any browser.
 - **Send your agent a message.** It reaches the agent between its steps, or wakes it if it's idle, quoted and marked
   as a teammate's. The agent acts on it when it fits the task and asks you before anything destructive, irreversible
-  or outside the task. You see each message in your terminal too.
+  or outside the task. You see each message too: in your terminal in Claude Code and Codex, as a toast in OpenCode,
+  and as a desktop notification (macOS, Linux) with Cursor, Antigravity and Copilot, whose hooks can't show you a note.
 - **Pause** it: its next tool calls are refused until someone resumes.
 - **Pick it up**: a handoff to them, made from the session (requests, files changed, commands, where it stopped), for
   their own agent in any tool. Your agent is told who took it.

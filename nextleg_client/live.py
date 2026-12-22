@@ -488,6 +488,12 @@ class Helper:
                 self.stop.wait(5)
 
     def notice(self, text: str) -> None:
+        """Something for the owner alone. The fast hook shows it: in the terminal in Claude Code and Codex, as a toast
+        in OpenCode. The other agents can't show their user anything of their own, so there it's a desktop
+        notification."""
+        if self.vendor in NO_NOTES:
+            desktop_notification(text)
+            return
         folder = self.d / "notice"
         folder.mkdir(exist_ok=True)
         tmp = folder / f".{time.time_ns()}.tmp"
@@ -609,6 +615,24 @@ class Helper:
             print("\n\n".join(words for _, words in deliver), file=sys.stderr)
             return 2
         return 0
+
+
+NO_NOTES = ("cursor", "antigravity", "copilot")  # agents whose hooks can't show the user a note of their own
+
+
+def desktop_notification(text: str) -> None:
+    """A notification on the owner's desktop (macOS and Linux). The words go as arguments, never into the script:
+    they can come from a teammate."""
+    body = _line(text.removeprefix("Next Leg · "), 300)
+    try:
+        if sys.platform == "darwin":
+            subprocess.run(["osascript", "-e", "on run argv", "-e",
+                            "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run",
+                            "Next Leg", body], capture_output=True, timeout=10)
+        elif shutil.which("notify-send"):
+            subprocess.run(["notify-send", "--app-name=Next Leg", "Next Leg", body], capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        pass  # nothing to show it with: the session page has it anyway
 
 
 def wake_codex(session_id: str, words: str, cwd: str) -> bool:
